@@ -10,6 +10,7 @@ import { useFavorites } from '@/hooks/useFavorites';
 import { useRecentVisits } from '@/hooks/useRecentVisits';
 import { SocialShareModal } from '@/components/listings/SocialShareModal';
 import { RecentVisits } from '@/components/listings/RecentVisits';
+import { SimilarListings } from '@/components/listings/SimilarListings';
 import { ReelsFeedModal } from '@/components/listings/ReelsFeedModal';
 import { StayBookingCard } from '@/components/listings/StayBookingCard';
 import { ChatModal } from '@/components/chat/ChatModal';
@@ -1551,6 +1552,9 @@ const ListingDetail = () => {
 
 
         </div>
+
+        {/* AI Similar Listings */}
+        {listing?.id && <SimilarListings listingId={listing.id} />}
 
         {/* Recently Visited */}
         <RecentVisits />

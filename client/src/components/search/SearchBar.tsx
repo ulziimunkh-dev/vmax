@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Mic, MapPin, Home, SlidersHorizontal, Bell, Flame, Building2, Layers, RotateCcw, BedDouble, CreditCard } from 'lucide-react';
+import { Search, Mic, MapPin, Home, SlidersHorizontal, Bell, Flame, Building2, Layers, RotateCcw, BedDouble, CreditCard, Sparkles } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useVoiceSearch } from '@/hooks/useVoiceSearch';
 import { useI18n } from '@/i18n';
 import FilterDrawer from './FilterDrawer';
 import { SaveSearchAlertModal } from './SaveSearchAlertModal';
 import { PriceInput } from '@/components/common/PriceInput';
-import { locationsAPI } from '@/services/api';
+import { locationsAPI, aiAPI } from '@/services/api';
 
 export const DISTRICT_KHOROOS_MAP: Record<string, number> = {
   'Хан-Уул': 25,
@@ -97,6 +97,7 @@ const SearchBar: React.FC<SearchBarProps> = ({ onSearch, initialFilters }) => {
   );
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isAlertModalOpen, setIsAlertModalOpen] = useState(false);
+  const [aiSearching, setAiSearching] = useState(false);
   const { t } = useI18n();
 
   useEffect(() => {
@@ -202,6 +203,37 @@ const SearchBar: React.FC<SearchBarProps> = ({ onSearch, initialFilters }) => {
 
   const handleSearch = () => {
     emitSearch();
+  };
+
+  const handleAiSemanticSearch = async () => {
+    if (!query.trim() || aiSearching) return;
+    setAiSearching(true);
+    try {
+      const res = await aiAPI.semanticSearch({ query: query.trim() });
+      const criteria = res.data?.extractedCriteria || {};
+      const nextDistrict = criteria.district || district;
+      const nextType = criteria.type || type;
+      const nextBedrooms = criteria.roomsCount ? String(criteria.roomsCount) : bedrooms;
+      const nextPriceMax = criteria.budgetMax ? String(criteria.budgetMax) : priceMax;
+
+      if (criteria.district) setDistrict(criteria.district);
+      if (criteria.type) setType(criteria.type);
+      if (criteria.roomsCount) setBedrooms(String(criteria.roomsCount));
+      if (criteria.budgetMax) setPriceMax(String(criteria.budgetMax));
+
+      emitSearch({
+        query: (res.data?.keywords && res.data.keywords[0]) || criteria.subLocation || '',
+        district: nextDistrict,
+        type: nextType,
+        bedrooms: nextBedrooms,
+        priceMax: nextPriceMax,
+      });
+    } catch (err) {
+      console.error('AI semantic search failed, falling back to normal search:', err);
+      emitSearch();
+    } finally {
+      setAiSearching(false);
+    }
   };
 
   const activeAdvancedCount = [
@@ -506,6 +538,16 @@ const SearchBar: React.FC<SearchBarProps> = ({ onSearch, initialFilters }) => {
             >
               <Search size={16} className="text-white-force stroke-white stroke-[2.5]" color="#ffffff" />
               <span className="font-bold text-sm tracking-wide text-white-force text-white">Хайх</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleAiSemanticSearch}
+              disabled={!query.trim() || aiSearching}
+              className="p-3 bg-plasma/15 border border-plasma/35 text-plasma hover:bg-plasma/25 rounded-xl flex items-center justify-center transition-all flex-shrink-0 disabled:opacity-40 cursor-pointer"
+              title="AI Ухаалаг хайлт (Жишээ: Зайсанд 300 сая дотор 2 өрөө байр)"
+            >
+              <Sparkles className={`h-5 w-5 ${aiSearching ? 'animate-spin' : ''}`} />
             </button>
 
             <button

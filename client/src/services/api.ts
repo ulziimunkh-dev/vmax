@@ -194,8 +194,28 @@ export const aiAPI = {
     district: string;
     khoroo?: string;
     areaSqm: number;
+    rooms?: number;
     price?: number;
   }) => api.post('/ai/estimate-price', data),
+  analyzeImages: (data: { imageUrls: string[]; type?: string; category?: string }) =>
+    api.post('/ai/analyze-images', data),
+  moderateListing: (data: {
+    title: string;
+    description?: string;
+    type?: string;
+    category?: string;
+    district?: string;
+    areaSqm?: number;
+    price?: number;
+    images?: string[];
+    excludeListingId?: string;
+  }) => api.post('/ai/moderate-listing', data),
+  semanticSearch: (data: { query: string; limit?: number }) =>
+    api.post('/ai/semantic-search', data),
+  getSimilarListings: (listingId: string, limit = 6) =>
+    api.get(`/ai/similar/${listingId}`, { params: { limit } }),
+  chatCopilot: (data: { conversationId: string; draftGoal?: string }) =>
+    api.post('/ai/chat-copilot', data),
 };
 
 export const chatAPI = {

@@ -13,7 +13,7 @@ export class AiChatDto {
 export class GenerateDescriptionDto {
   @IsString()
   @IsNotEmpty()
-  type: string; // 'SALE' | 'RENT'
+  type: string; // 'SALE' | 'RENT' | 'DAILY_RENT'
 
   @IsOptional()
   @IsString()
@@ -52,13 +52,13 @@ export class GenerateDescriptionDto {
 
   @IsOptional()
   @IsArray()
-  highlights?: string[]; // e.g. ['Урагшаа харсан цонхтой', 'Бүрэн засвартай', 'Сургуульдаа ойр']
+  highlights?: string[];
 }
 
 export class EstimatePriceDto {
   @IsString()
   @IsNotEmpty()
-  type: string; // 'SALE' | 'RENT'
+  type: string; // 'SALE' | 'RENT' | 'DAILY_RENT'
 
   @IsOptional()
   @IsString()
@@ -77,5 +77,82 @@ export class EstimatePriceDto {
 
   @IsOptional()
   @IsNumber()
+  rooms?: number;
+
+  @IsOptional()
+  @IsNumber()
   price?: number;
+}
+
+export class AnalyzeImagesDto {
+  @IsArray()
+  @IsString({ each: true })
+  imageUrls: string[];
+
+  @IsOptional()
+  @IsString()
+  type?: string;
+
+  @IsOptional()
+  @IsString()
+  category?: string;
+}
+
+export class ModerateListingDto {
+  @IsString()
+  @IsNotEmpty()
+  title: string;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @IsOptional()
+  @IsString()
+  type?: string;
+
+  @IsOptional()
+  @IsString()
+  category?: string;
+
+  @IsOptional()
+  @IsString()
+  district?: string;
+
+  @IsOptional()
+  @IsNumber()
+  areaSqm?: number;
+
+  @IsOptional()
+  @IsNumber()
+  price?: number;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  images?: string[];
+
+  @IsOptional()
+  @IsString()
+  excludeListingId?: string;
+}
+
+export class SemanticSearchDto {
+  @IsString()
+  @IsNotEmpty()
+  query: string;
+
+  @IsOptional()
+  @IsNumber()
+  limit?: number;
+}
+
+export class ChatCopilotDto {
+  @IsString()
+  @IsNotEmpty()
+  conversationId: string;
+
+  @IsOptional()
+  @IsString()
+  draftGoal?: string;
 }

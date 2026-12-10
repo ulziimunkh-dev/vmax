@@ -80,7 +80,14 @@ export const VmaxAIChat: React.FC = () => {
     setLoading(true);
 
     try {
-      const res = await aiAPI.chat({ message: textToSend });
+      const history = messages
+        .filter((m) => m.id !== 'welcome')
+        .slice(-6)
+        .map((m) => ({
+          role: m.sender === 'user' ? ('user' as const) : ('assistant' as const),
+          content: m.text,
+        }));
+      const res = await aiAPI.chat({ message: textToSend, history });
       const aiReply: Message = {
         id: (Date.now() + 1).toString(),
         sender: 'ai',

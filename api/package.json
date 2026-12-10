@@ -25,6 +25,7 @@
     "@aws-sdk/client-cloudfront": "^3.1154.0",
     "@aws-sdk/client-s3": "^3.1109.0",
     "@aws-sdk/s3-request-presigner": "^3.1154.0",
+    "@google/genai": "^3.8.0",
     "@nestjs-modules/mailer": "^2.3.7",
     "@nestjs/common": "^11.0.1",
     "@nestjs/config": "^4.0.4",

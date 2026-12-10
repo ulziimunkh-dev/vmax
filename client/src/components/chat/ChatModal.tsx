@@ -23,6 +23,7 @@ import { chatAPI, uploadsAPI, listingsAPI } from '@/services/api';
 import { getImageUrl } from '@/utils/imageUrl';
 import type { Listing, Conversation, ChatMessage } from '@/types';
 import { Link } from 'react-router-dom';
+import { ChatCopilotBar } from './ChatCopilotBar';
 
 const CHAT_EMOJIS = [
   '👋', '😊', '🤝', '👍', '❤️', '✨', '🔥', '🎉', '👏', '🙏', '💯', '👌',
@@ -603,7 +604,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   </Link>
                 </div>
               ) : (
-                <div className="flex items-center space-x-1.5 sm:space-x-2">
+                <>
+                  <ChatCopilotBar
+                    conversationId={conversation?.id}
+                    onSelectReply={(reply) => setInputText(reply)}
+                  />
+                  <div className="flex items-center space-x-1.5 sm:space-x-2">
                   {/* Photo Upload Button */}
                   <button
                     type="button"
@@ -660,7 +666,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                       <Send size={18} />
                     )}
                   </button>
-                </div>
+                  </div>
+                </>
               )}
             </div>
           </motion.div>

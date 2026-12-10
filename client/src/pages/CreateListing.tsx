@@ -2159,17 +2159,23 @@ const CreateListing = () => {
               district={district}
               khoroo={khoroo}
               location={title || location}
+              title={title}
+              description={description}
               areaSqm={areaSqm}
               rooms={rooms}
               floor={floor}
               totalFloors={totalFloors}
               price={parsePrice(price)}
+              images={uploadedUrls.length > 0 ? uploadedUrls : imagePreviews}
+              excludeListingId={id}
               highlights={[
                 condition ? condition : null,
                 windowDirections ? `${windowDirections} харсан цонхтой` : null,
                 garage ? 'Дулаан зогсоолтой' : null,
               ].filter(Boolean) as string[]}
               onDescriptionGenerated={(desc: string) => setDescription(desc)}
+              onTitleSuggested={(suggested: string) => setTitle(suggested)}
+              onConditionSuggested={(cond: string) => setCondition(cond)}
             />
 
             <div>

@@ -1,12 +1,25 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { GoogleGenAI } from '@google/genai';
+import * as fs from 'fs';
+import * as path from 'path';
 import { Listing } from '../listings/listing.entity';
 import { Project } from '../projects/project.entity';
+import { Conversation } from '../chat/entities/conversation.entity';
+import { ChatMessage } from '../chat/entities/chat-message.entity';
 import { ListingStatus, ListingCategory, ListingType } from '../listings/enums/listing.enums';
-import { AiChatDto, GenerateDescriptionDto, EstimatePriceDto } from './dto/ai.dto';
+import {
+  AiChatDto,
+  GenerateDescriptionDto,
+  EstimatePriceDto,
+  AnalyzeImagesDto,
+  ModerateListingDto,
+  SemanticSearchDto,
+  ChatCopilotDto,
+} from './dto/ai.dto';
 
-interface ExtractedCriteria {
+export interface ExtractedCriteria {
   district?: string;
   subLocation?: string;
   subLocationLabel?: string;
@@ -58,6 +71,13 @@ const DISTRICTS: { name: string; aliases: string[] }[] = [
 @Injectable()
 export class AiService {
   private readonly logger = new Logger(AiService.name);
+  private readonly geminiModel = 'gemini-4-hydrogen';
+
+  private getGenAI(): GoogleGenAI | null {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) return null;
+    return new GoogleGenAI({ apiKey });
+  }
 
   // Ulaanbaatar Districts benchmark price per sqm (in MNT)
   private readonly districtBenchmarks: Record<string, { saleMin: number; saleAvg: number; saleMax: number; rentMonthlyAvg: number }> = {
@@ -74,6 +94,10 @@ export class AiService {
     private readonly listingRepo: Repository<Listing>,
     @InjectRepository(Project)
     private readonly projectRepo: Repository<Project>,
+    @InjectRepository(Conversation)
+    private readonly conversationRepo: Repository<Conversation>,
+    @InjectRepository(ChatMessage)
+    private readonly messageRepo: Repository<ChatMessage>,
   ) {}
 
   /**
@@ -106,13 +130,14 @@ export class AiService {
     // 4. Perform intelligent SQL search across projects
     const matchingProjects = await this.searchProjects(criteria);
 
-    // 5. Try Gemini LLM if configured
-    const geminiKey = process.env.GEMINI_API_KEY;
-    if (geminiKey) {
+    // 5. Try Gemini 4 Hydrogen if configured
+    const genAI = this.getGenAI();
+    if (genAI) {
       try {
-        const reply = await this.callGemini(rawMsg, matchingListings, matchingProjects);
+        const reply = await this.callGemini(genAI, rawMsg, matchingListings, matchingProjects, dto.history);
         return {
           reply,
+          aiPowered: true,
           recommendations: {
             listings: matchingListings,
             projects: matchingProjects,
@@ -595,13 +620,13 @@ export class AiService {
    * 2. AI Description Generator for CreateListing
    */
   async generateDescription(dto: GenerateDescriptionDto) {
-    const geminiKey = process.env.GEMINI_API_KEY;
+    const genAI = this.getGenAI();
 
-    if (geminiKey) {
+    if (genAI) {
       try {
         const prompt = `Чи бол үл хөдлөх хөрөнгийн мэргэжлийн маркетер. Дараах үл хөдлөх хөрөнгийн зард зориулж худалдан авагч эсвэл түрээслэгчийг татах сэтгэл татам, цэгцтэй, монгол хэлээрх 3-4 догол мөр тайлбар бичиж өг.
 Мэдээлэл:
-- Төрөл: ${dto.type === 'RENT' ? 'Түрээс' : 'Худалдаа'}
+- Төрөл: ${dto.type === 'RENT' ? 'Түрээс' : dto.type === 'DAILY_RENT' ? 'Хоногоор түрээс' : 'Худалдаа'}
 - Байршил: ${dto.district || ''} дүүрэг, ${dto.khoroo || ''}-р хороо ${dto.location ? `(${dto.location})` : ''}
 - Талбай: ${dto.areaSqm} м.кв
 - Өрөөний тоо: ${dto.rooms || 'тодорхойгүй'}
@@ -615,20 +640,16 @@ export class AiService {
 3. Хөрш орчин (сургууль, цэцэрлэг, худалдааны төв, нийтийн тээвэрт ойр байдал)
 4. Холбогдох дуудлага (Call to action)`;
 
-        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-          }),
+        const interaction = await genAI.interactions.create({
+          model: this.geminiModel,
+          input: prompt,
         });
 
-        const data = await res.json();
-        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        const text = interaction.output_text;
         if (text) {
-          return { description: text.trim() };
+          return { description: text.trim(), aiPowered: true };
         }
-      } catch (err) {
+      } catch (err: any) {
         this.logger.warn(`Gemini description gen failed, falling back: ${err.message}`);
       }
     }
@@ -661,11 +682,18 @@ ${floorText} Нарны тусгал маш сайн, уужим цэлгэр с
   }
 
   /**
-   * 3. AI Market Price Estimation
+   * 3. Data-Driven Market Price Estimation (Database Comparables + District Benchmark Fallback)
    */
   async estimatePrice(dto: EstimatePriceDto) {
-    const area = Number(dto.areaSqm) || 50;
-    const isRent = dto.type === 'RENT';
+    const area = Math.max(1, Number(dto.areaSqm) || 50);
+    const isRent = dto.type === 'RENT' || dto.type === 'DAILY_RENT';
+    const listingType =
+      dto.type === 'DAILY_RENT'
+        ? ListingType.DAILY_RENT
+        : dto.type === 'RENT'
+        ? ListingType.RENT
+        : ListingType.SALE;
+
     const districtKey = Object.keys(this.districtBenchmarks).find(
       (k) => dto.district && (dto.district.includes(k) || k.includes(dto.district)),
     ) || 'Хан-Уул';
@@ -676,6 +704,81 @@ ${floorText} Нарны тусгал маш сайн, уужим цэлгэр с
       saleMax: 5500000,
       rentMonthlyAvg: 1600000,
     };
+
+    const compQb = this.listingRepo
+      .createQueryBuilder('listing')
+      .where('listing.status = :status', { status: ListingStatus.ACTIVE })
+      .andWhere('listing.type = :type', { type: listingType })
+      .andWhere('listing.price > 0')
+      .andWhere('listing.areaSqm > 0');
+
+    if (dto.district) {
+      compQb.andWhere('listing.district ILIKE :district', { district: `%${dto.district}%` });
+    }
+    if (dto.category) {
+      compQb.andWhere('listing.category = :category', { category: dto.category });
+    }
+    compQb.andWhere('listing.areaSqm BETWEEN :minArea AND :maxArea', {
+      minArea: area * 0.6,
+      maxArea: area * 1.45,
+    });
+    compQb.orderBy('listing.createdAt', 'DESC').take(40);
+
+    const comps = await compQb.getMany();
+    const validComps = comps
+      .map((c) => ({
+        id: c.id,
+        title: c.title,
+        price: Number(c.price),
+        areaSqm: Number(c.areaSqm),
+        pricePerSqm: Math.round(Number(c.price) / Math.max(1, Number(c.areaSqm))),
+        location: c.location,
+      }))
+      .filter((c) => c.pricePerSqm > 5000);
+
+    if (validComps.length >= 3) {
+      const sortedPerSqm = [...validComps].map((c) => c.pricePerSqm).sort((a, b) => a - b);
+      const mid = Math.floor(sortedPerSqm.length / 2);
+      const medianPerSqm =
+        sortedPerSqm.length % 2 === 0
+          ? Math.round((sortedPerSqm[mid - 1] + sortedPerSqm[mid]) / 2)
+          : sortedPerSqm[mid];
+      const p20 = sortedPerSqm[Math.max(0, Math.floor(sortedPerSqm.length * 0.2))];
+      const p80 = sortedPerSqm[Math.min(sortedPerSqm.length - 1, Math.floor(sortedPerSqm.length * 0.8))];
+
+      const roundStep = isRent ? 50000 : 1000000;
+      const recommendedPrice = Math.round((medianPerSqm * area) / roundStep) * roundStep;
+      const minTotal = Math.round((p20 * area) / roundStep) * roundStep;
+      const maxTotal = Math.round((p80 * area) / roundStep) * roundStep;
+
+      let assessment = 'NORMAL';
+      let message = `Ижил төрлийн ${validComps.length} идэвхтэй зарын бодит жишиг үнэтэй нийцэж байна.`;
+
+      if (dto.price) {
+        const inputPerSqm = dto.price / area;
+        if (inputPerSqm < p20) {
+          assessment = 'CHEAP';
+          message = `🔥 Зах зээлийн ижил заруудаас хямд үнэ байна (${validComps.length} жишиг зар дээр үндэслэв).`;
+        } else if (inputPerSqm > p80) {
+          assessment = 'EXPENSIVE';
+          message = `Ижил төстэй ${validComps.length} зарын дээд хязгаараас өндөр байна.`;
+        }
+      }
+
+      return {
+        unit: dto.type === 'DAILY_RENT' ? 'хоногт' : isRent ? 'сард' : 'төгрөг',
+        recommendedPrice,
+        priceRange: { min: minTotal, max: maxTotal },
+        avgPerSqm: medianPerSqm,
+        pricePerSqmRange: { min: p20, max: p80 },
+        assessment,
+        message,
+        district: dto.district,
+        source: 'database_comps',
+        compsCount: validComps.length,
+        comparables: validComps.slice(0, 4),
+      };
+    }
 
     if (isRent) {
       const estimatedMonthlyRent = Math.round((benchmark.rentMonthlyAvg * (area / 55)) / 50000) * 50000;
@@ -703,6 +806,9 @@ ${floorText} Нарны тусгал маш сайн, уужим цэлгэр с
         assessment,
         message,
         district: dto.district,
+        source: 'district_benchmark',
+        compsCount: validComps.length,
+        comparables: validComps,
       };
     }
 
@@ -738,6 +844,9 @@ ${floorText} Нарны тусгал маш сайн, уужим цэлгэр с
       assessment,
       message,
       district: dto.district,
+      source: 'district_benchmark',
+      compsCount: validComps.length,
+      comparables: validComps,
     };
   }
 
@@ -816,29 +925,543 @@ ${floorText} Нарны тусгал маш сайн, уужим цэлгэр с
     return parts.join('\n\n');
   }
 
-  private async callGemini(query: string, listings: Listing[], projects: Project[]): Promise<string> {
-    const geminiKey = process.env.GEMINI_API_KEY;
+  private async callGemini(
+    genAI: GoogleGenAI,
+    query: string,
+    listings: Listing[],
+    projects: Project[],
+    history?: Array<{ role: 'user' | 'assistant'; content: string }>,
+  ): Promise<string> {
+    const historyBlock =
+      history && history.length > 0
+        ? `\nӨмнөх яриа:\n${history
+            .slice(-4)
+            .map((h) => `${h.role === 'user' ? 'Хэрэглэгч' : 'Туслах'}: ${h.content}`)
+            .join('\n')}\n`
+        : '';
+
     const prompt = `Чи бол Vmax.mn платформын үл хөдлөх хөрөнгийн ухаалаг зөвлөх туслах AI.
-Хэрэглэгчийн асуулт: "${query}"
+${historyBlock}Хэрэглэгчийн асуулт: "${query}"
 
 Одоогоор платформ дээрх бодит өгөгдөл:
 Зарууд:
-${listings.map((l) => `- ${l.title}: ${l.district}, ${l.price} ₮, ${l.areaSqm} м.кв, ${String(l.type)}`).join('\n')}
+${listings.map((l) => `- ${l.title}: ${l.district}, ${Number(l.price).toLocaleString()} ₮, ${l.areaSqm} м.кв, ${String(l.type)}`).join('\n') || 'Тохирох шууд зар олдсонгүй'}
 
 Төслүүд:
-${projects.map((p) => `- ${p.name}: ${p.district}, эхлэх үнэ: ${p.startingPrice} ₮, нөхцөл: ${p.paymentTerms?.join(', ') || 'Бэлэн/Зээл'}`).join('\n')}
+${projects.map((p) => `- ${p.name}: ${p.district}, эхлэх үнэ: ${Number(p.startingPrice).toLocaleString()} ₮, нөхцөл: ${p.paymentTerms?.join(', ') || 'Бэлэн/Зээл'}`).join('\n') || 'Тохирох төсөл олдсонгүй'}
 
 Даалгавар: Хэрэглэгчийн асуултад эелдэг, товч бөгөөд тодорхой, монгол хэлээр хариулж, тохирох зөвлөмж өгнө үү.`;
 
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-      }),
+    const interaction = await genAI.interactions.create({
+      model: this.geminiModel,
+      input: prompt,
     });
 
-    const data = await res.json();
-    return data?.candidates?.[0]?.content?.parts?.[0]?.text || 'Танд тохирох үл хөдлөх хөрөнгийн саналуудыг доор жагсаалаа:';
+    return (
+      interaction.output_text ||
+      'Танд тохирох үл хөдлөх хөрөнгийн саналуудыг доор жагсаалаа:'
+    );
+  }
+
+  /**
+   * 4. Vision AI: Analyze uploaded listing photos to auto-tag rooms, condition, and draft title/highlights
+   */
+  async analyzeImages(dto: AnalyzeImagesDto) {
+    const urls = (dto.imageUrls || []).slice(0, 4);
+    if (urls.length === 0) {
+      return {
+        roomTags: [],
+        detectedFeatures: [],
+        condition: 'Энгийн засвартай',
+        suggestedTitle: '',
+        suggestedDescription: '',
+        qualityIssues: ['Зураг оруулаагүй байна'],
+        aiPowered: false,
+      };
+    }
+
+    const genAI = this.getGenAI();
+    if (genAI) {
+      try {
+        const imageParts: Array<{ type: 'image'; data: string; mime_type: string }> = [];
+        for (const rawUrl of urls) {
+          const loaded = await this.loadImageAsBase64(rawUrl);
+          if (loaded) {
+            imageParts.push({
+              type: 'image',
+              data: loaded.data,
+              mime_type: loaded.mimeType,
+            });
+          }
+        }
+
+        if (imageParts.length > 0) {
+          const prompt = `Эдгээр үл хөдлөх хөрөнгийн зургуудыг шинжилж, JSON форматаар хариул.
+Талбарууд:
+- roomTags: зурган дээр харагдаж буй өрөө/хэсгүүдийн монгол нэрс (жишээ нь: ["Зочны өрөө", "Гал тогоо", "Унтлагын өрөө", "Тагт", "Угаалгын өрөө"])
+- detectedFeatures: онцлох давуу талууд (жишээ нь: ["Бүрэн тавилгатай", "Нарны тусгал сайн", "Супер засвартай", "Шалнаас тааз хүртэл цонх"])
+- condition: дараах 4-ийн нэг: "Шинэ", "Супер засвартай", "Энгийн засвартай", "Засвар шаардлагатай"
+- suggestedTitle: зар тавихад тохиромжтой 5-8 үгтэй монгол гарчиг
+- suggestedDescription: зурагнаас харагдах орчин, засварыг товч 2 өгүүлбэрээр тайлбарласан монгол текст
+- qualityIssues: зургийн чанарын асуудал байвал жагсаа (жишээ нь бүрэлзсэн, харанхуй, усан тэмдэгтэй), үгүй бол []`;
+
+          const interaction = await genAI.interactions.create({
+            model: this.geminiModel,
+            input: [{ type: 'text', text: prompt }, ...imageParts],
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: {
+                  roomTags: { type: 'array', items: { type: 'string' } },
+                  detectedFeatures: { type: 'array', items: { type: 'string' } },
+                  condition: { type: 'string' },
+                  suggestedTitle: { type: 'string' },
+                  suggestedDescription: { type: 'string' },
+                  qualityIssues: { type: 'array', items: { type: 'string' } },
+                },
+              },
+            },
+          });
+
+          const parsed = this.safeParseJson(interaction.output_text);
+          if (parsed) {
+            return { ...parsed, aiPowered: true };
+          }
+        }
+      } catch (err: any) {
+        this.logger.warn(`Vision AI analysis failed, using heuristic fallback: ${err.message}`);
+      }
+    }
+
+    return {
+      roomTags: urls.length >= 3 ? ['Зочны өрөө', 'Гал тогоо', 'Унтлагын өрөө'] : ['Үндсэн өрөө'],
+      detectedFeatures: ['Цэвэрхэн орчин', 'Байгалийн гэрэлтүүлэг сайтай'],
+      condition: 'Энгийн засвартай',
+      suggestedTitle: dto.type === 'RENT' ? 'Тохилог цэвэрхэн байр түрээслүүлнэ' : 'Амьдрахад бэлэн тохилог орон сууц худалдана',
+      suggestedDescription: `Нийт ${urls.length} зураг амжилттай шалгагдлаа. Цэвэрхэн, тохилог зохион байгуулалттай үл хөдлөх хөрөнгө байна.`,
+      qualityIssues: urls.length < 3 ? ['Зарын хандалтыг нэмэгдүүлэхийн тулд дор хаяж 3-5 зураг оруулахыг зөвлөж байна'] : [],
+      aiPowered: false,
+    };
+  }
+
+  /**
+   * 5. Listing Moderation & Duplicate/Scam Detection
+   */
+  async moderateListing(dto: ModerateListingDto) {
+    const warnings: string[] = [];
+    let riskScore = 0;
+
+    const title = (dto.title || '').trim();
+    const description = (dto.description || '').trim();
+    const combinedText = `${title} ${description}`.toLowerCase();
+
+    let potentialDuplicates: Array<{ id: string; title: string; price: number; district: string }> = [];
+    if (dto.district && dto.areaSqm) {
+      const dupQb = this.listingRepo
+        .createQueryBuilder('listing')
+        .where('listing.status = :status', { status: ListingStatus.ACTIVE })
+        .andWhere('listing.district ILIKE :district', { district: `%${dto.district}%` })
+        .andWhere('listing.areaSqm BETWEEN :minA AND :maxA', {
+          minA: Number(dto.areaSqm) - 2,
+          maxA: Number(dto.areaSqm) + 2,
+        });
+
+      if (dto.excludeListingId) {
+        dupQb.andWhere('listing.id != :excludeId', { excludeId: dto.excludeListingId });
+      }
+      if (dto.price && dto.price > 0) {
+        dupQb.andWhere('listing.price BETWEEN :minP AND :maxP', {
+          minP: Number(dto.price) * 0.94,
+          maxP: Number(dto.price) * 1.06,
+        });
+      }
+
+      const dupMatches = await dupQb.take(3).getMany();
+      if (dupMatches.length > 0) {
+        potentialDuplicates = dupMatches.map((d) => ({
+          id: d.id,
+          title: d.title,
+          price: Number(d.price),
+          district: d.district,
+        }));
+        riskScore += 35;
+        warnings.push(`Ижил талбай, үнэ, дүүрэгтэй ${dupMatches.length} давхардсан зар олдлоо.`);
+      }
+    }
+
+    if (dto.price && dto.areaSqm && dto.areaSqm > 0) {
+      const est = await this.estimatePrice({
+        type: dto.type || 'SALE',
+        category: dto.category,
+        district: dto.district,
+        areaSqm: dto.areaSqm,
+        price: dto.price,
+      });
+      if (est.recommendedPrice > 0) {
+        const ratio = dto.price / est.recommendedPrice;
+        if (ratio < 0.35) {
+          riskScore += 40;
+          warnings.push('Үнэ нь зах зээлийн жишиг үнээс хэт бага (35%-иас доогуур) байгаа тул залилан эсвэл андуурсан үнэ байж болзошгүй.');
+        } else if (ratio > 3.2) {
+          riskScore += 20;
+          warnings.push('Үнэ нь зах зээлийн жишиг үнээс 3 дахин өндөр байна — нэгжийн орон тоог (₮) шалгана уу.');
+        }
+      }
+    }
+
+    if (/(https?:\/\/|t\.me\/|telegram|whatsapp|урьдчилгаа\s*шилжүүл|карт\s*руу\s*мөнгө)/i.test(combinedText)) {
+      riskScore += 30;
+      warnings.push('Тайлбарт гаднын холбоос эсвэл урьдчилгаа төлбөр шаардсан сэжигтэй үг агуулагдсан байна.');
+    }
+    if (title.length < 6) {
+      riskScore += 10;
+      warnings.push('Зарын гарчиг хэт богино байна.');
+    }
+
+    let aiNotes: string | undefined;
+    const genAI = this.getGenAI();
+    if (genAI && (title || description)) {
+      try {
+        const interaction = await genAI.interactions.create({
+          model: this.geminiModel,
+          input: `Үл хөдлөх хөрөнгийн зарыг модераци хийнэ үү. Зөвхөн JSON буцаа.
+Гарчиг: "${title}"
+Тайлбар: "${description.slice(0, 600)}"
+Үнэ: ${dto.price || 'Тодорхойгүй'} ₮, Талбай: ${dto.areaSqm || 'Тодорхойгүй'} м.кв
+Талбарууд: { "isSafe": boolean, "extraWarning": string | null }`,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                isSafe: { type: 'boolean' },
+                extraWarning: { type: ['string', 'null'] },
+              },
+            },
+          },
+        });
+        const parsed = this.safeParseJson(interaction.output_text);
+        if (parsed) {
+          if (parsed.isSafe === false) riskScore += 25;
+          if (parsed.extraWarning) {
+            aiNotes = parsed.extraWarning;
+            warnings.push(parsed.extraWarning);
+          }
+        }
+      } catch (err: any) {
+        this.logger.warn(`Gemini moderation check skipped: ${err.message}`);
+      }
+    }
+
+    const cappedScore = Math.min(100, riskScore);
+    const status = cappedScore >= 60 ? 'flagged' : cappedScore >= 25 ? 'warning' : 'safe';
+
+    return {
+      status,
+      riskScore: cappedScore,
+      warnings,
+      potentialDuplicates,
+      aiNotes,
+      aiPowered: Boolean(genAI),
+    };
+  }
+
+  /**
+   * 6. Semantic / Natural-Language Search
+   */
+  async semanticSearch(dto: SemanticSearchDto) {
+    const rawQuery = (dto.query || '').trim();
+    const limit = Math.min(24, Math.max(1, dto.limit || 12));
+    const queryLower = rawQuery.toLowerCase();
+
+    const criteria = this.extractCriteria(rawQuery, queryLower);
+    let semanticKeywords: string[] = [];
+
+    const genAI = this.getGenAI();
+    if (genAI) {
+      try {
+        const interaction = await genAI.interactions.create({
+          model: this.geminiModel,
+          input: `Хэрэглэгчийн үл хөдлөх хөрөнгийн хайлтын өгүүлбэрээс шүүлтүүр ба түлхүүр үгсийг JSON-оор ялгаж өг.
+Хайлт: "${rawQuery}"
+Талбарууд:
+- district: Улаанбаатарын дүүрэг ("Хан-Уул", "Баянзүрх", "Сүхбаатар", "Баянгол", "Сонгинохайрхан", "Чингэлтэй", эсвэл null)
+- type: "SALE" | "RENT" | "DAILY_RENT" | null
+- roomsCount: тоо эсвэл null
+- budgetMax: төгрөгөөрх дээд үнэ (жишээ нь 300 сая бол 300000000) эсвэл null
+- keywords: тайлбараас хайх монгол түлхүүр үгс (жишээ нь ["сургууль", "наран тал", "тавилгатай", "цэцэрлэг"])`,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                district: { type: ['string', 'null'] },
+                type: { type: ['string', 'null'] },
+                roomsCount: { type: ['number', 'null'] },
+                budgetMax: { type: ['number', 'null'] },
+                keywords: { type: 'array', items: { type: 'string' } },
+              },
+            },
+          },
+        });
+        const parsed = this.safeParseJson(interaction.output_text);
+        if (parsed) {
+          if (!criteria.district && parsed.district) criteria.district = parsed.district;
+          if (!criteria.type && parsed.type) criteria.type = parsed.type as ListingType;
+          if (!criteria.roomsCount && parsed.roomsCount) criteria.roomsCount = parsed.roomsCount;
+          if (!criteria.budgetMax && parsed.budgetMax) criteria.budgetMax = parsed.budgetMax;
+          if (Array.isArray(parsed.keywords)) semanticKeywords = parsed.keywords.slice(0, 6);
+        }
+      } catch (err: any) {
+        this.logger.warn(`Gemini semantic intent extraction failed, using built-in NLP: ${err.message}`);
+      }
+    }
+
+    const { items, notes } = await this.searchListings(criteria);
+
+    let boostedItems = items;
+    if (semanticKeywords.length > 0) {
+      const kwQb = this.listingRepo
+        .createQueryBuilder('listing')
+        .leftJoinAndSelect('listing.user', 'user')
+        .where('listing.status = :status', { status: ListingStatus.ACTIVE });
+
+      if (criteria.district) kwQb.andWhere('listing.district ILIKE :d', { d: `%${criteria.district}%` });
+      if (criteria.type) kwQb.andWhere('listing.type = :t', { t: criteria.type });
+
+      const orClauses = semanticKeywords.map((_, i) => `(listing.title ILIKE :kw${i} OR listing.description ILIKE :kw${i})`);
+      const params: Record<string, string> = {};
+      semanticKeywords.forEach((kw, i) => {
+        params[`kw${i}`] = `%${kw}%`;
+      });
+      kwQb.andWhere(`(${orClauses.join(' OR ')})`, params);
+      kwQb.orderBy('listing.createdAt', 'DESC').take(limit);
+
+      const kwMatches = await kwQb.getMany();
+      const seen = new Set<string>();
+      boostedItems = [...kwMatches, ...items].filter((item) => {
+        if (seen.has(item.id)) return false;
+        seen.add(item.id);
+        return true;
+      });
+    }
+
+    return {
+      query: rawQuery,
+      extractedCriteria: criteria,
+      keywords: semanticKeywords,
+      notes,
+      listings: boostedItems.slice(0, limit),
+      aiPowered: Boolean(genAI),
+    };
+  }
+
+  /**
+   * 7. Similar Listings Recommendations
+   */
+  async getSimilarListings(listingId: string, limit = 6) {
+    const target = await this.listingRepo.findOne({ where: { id: listingId } });
+    if (!target) {
+      throw new NotFoundException('Зар олдсонгүй.');
+    }
+
+    const candidates = await this.listingRepo
+      .createQueryBuilder('listing')
+      .leftJoinAndSelect('listing.user', 'user')
+      .where('listing.status = :status', { status: ListingStatus.ACTIVE })
+      .andWhere('listing.id != :id', { id: listingId })
+      .andWhere('listing.type = :type', { type: target.type })
+      .andWhere('listing.category = :category', { category: target.category })
+      .orderBy('listing.isPromoted', 'DESC')
+      .addOrderBy('listing.createdAt', 'DESC')
+      .take(60)
+      .getMany();
+
+    const targetPrice = Number(target.price) || 0;
+    const targetArea = Number(target.areaSqm) || 0;
+    const targetRooms = Number(target.attributes?.rooms || target.attributes?.bedrooms || 0);
+
+    const scored = candidates.map((c) => {
+      let score = 0;
+      if (c.district && target.district && c.district === target.district) score += 40;
+      if (c.khoroo && target.khoroo && c.khoroo === target.khoroo) score += 15;
+
+      const cArea = Number(c.areaSqm) || 0;
+      if (targetArea > 0 && cArea > 0) {
+        const areaDiffRatio = Math.abs(cArea - targetArea) / targetArea;
+        score += Math.max(0, 25 - areaDiffRatio * 50);
+      }
+
+      const cPrice = Number(c.price) || 0;
+      if (targetPrice > 0 && cPrice > 0) {
+        const priceDiffRatio = Math.abs(cPrice - targetPrice) / targetPrice;
+        score += Math.max(0, 20 - priceDiffRatio * 40);
+      }
+
+      const cRooms = Number(c.attributes?.rooms || c.attributes?.bedrooms || 0);
+      if (targetRooms > 0 && cRooms === targetRooms) score += 15;
+
+      return { listing: c, score };
+    });
+
+    scored.sort((a, b) => b.score - a.score);
+    return {
+      listingId,
+      items: scored.slice(0, Math.min(12, Math.max(1, limit))).map((s) => s.listing),
+    };
+  }
+
+  /**
+   * 8. In-App Chat Copilot (Summarize thread & suggest smart replies)
+   */
+  async chatCopilot(dto: ChatCopilotDto, user: any) {
+    const conversation = await this.conversationRepo.findOne({
+      where: { id: dto.conversationId },
+      relations: { listing: true, host: true, renter: true },
+    });
+
+    if (!conversation) {
+      throw new NotFoundException('Харилцан яриа олдсонгүй.');
+    }
+
+    if (conversation.hostId !== user.id && conversation.renterId !== user.id) {
+      throw new ForbiddenException('Танд энэ харилцан яриаг харах эрх байхгүй.');
+    }
+
+    const messages = await this.messageRepo.find({
+      where: { conversationId: conversation.id },
+      order: { createdAt: 'ASC' },
+      take: 30,
+    });
+
+    const isHost = conversation.hostId === user.id;
+    const listingTitle = conversation.listing?.title || 'Үл хөдлөх хөрөнгө';
+    const listingPrice = conversation.listing?.price
+      ? `${Number(conversation.listing.price).toLocaleString()} ₮`
+      : 'Тохиролцоно';
+
+    const genAI = this.getGenAI();
+    if (genAI) {
+      try {
+        const transcript = messages
+          .map((m) => `${m.senderId === conversation.hostId ? 'Эзэмшигч/Агент' : 'Сонирхогч'}: ${m.content}`)
+          .join('\n');
+
+        const prompt = `Чи бол Vmax.mn үл хөдлөх хөрөнгийн чат туслах.
+Зар: "${listingTitle}" (Үнэ: ${listingPrice}, Байршил: ${conversation.listing?.district || ''})
+Хэрэглэгчийн үүрэг: ${isHost ? 'Зарын эзэн / Агент' : 'Худалдан авагч / Түрээслэгч'}
+${dto.draftGoal ? `Хэрэглэгчийн зорилго: ${dto.draftGoal}\n` : ''}
+Сүүлийн зурвасууд:
+${transcript || '(Зурвас хараахан байхгүй)'}
+
+Дараах JSON-г монгол хэлээр буцаа:
+- summary: Харилцан ярианы товч дүгнэлт (1-2 өгүүлбэр)
+- suggestedReplies: Хэрэглэгчийн үүрэгт тохирсон эелдэг, богино 3 хариултын санал (array of strings)`;
+
+        const interaction = await genAI.interactions.create({
+          model: this.geminiModel,
+          input: prompt,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                summary: { type: 'string' },
+                suggestedReplies: { type: 'array', items: { type: 'string' } },
+              },
+            },
+          },
+        });
+
+        const parsed = this.safeParseJson(interaction.output_text);
+        if (parsed && Array.isArray(parsed.suggestedReplies)) {
+          return {
+            summary: parsed.summary || '',
+            suggestedReplies: parsed.suggestedReplies.slice(0, 3),
+            role: isHost ? 'host' : 'buyer',
+            aiPowered: true,
+          };
+        }
+      } catch (err: any) {
+        this.logger.warn(`Gemini chat copilot failed, falling back: ${err.message}`);
+      }
+    }
+
+    const lastMsg = messages[messages.length - 1]?.content || '';
+    const summary =
+      messages.length === 0
+        ? `"${listingTitle}" (${listingPrice}) зарын талаарх шинэ харилцан яриа.`
+        : `Нийт ${messages.length} зурвас солилцсон. Сүүлд: "${lastMsg.slice(0, 80)}${lastMsg.length > 80 ? '...' : ''}"`;
+
+    const suggestedReplies = isHost
+      ? [
+          'Сайн байна уу! Энэ байр одоо чөлөөтэй байгаа. Та хэзээ ирж үзэх боломжтой вэ?',
+          'Үнийн хувьд бодит сонирхсон хүнтэй уулзаад тохиролцох боломжтой шүү.',
+          'Дэлгэрэнгүй зураг болон гэрчилгээний мэдээллийг үзэх бол холбогдоорой.',
+        ]
+      : [
+          'Сайн байна уу! Энэ зар одоо хүчинтэй байгаа юу? Өнөөдөр очиж үзэж болох уу?',
+          'Төлбөрийн нөхцөл болон үнийн хувьд тохиролцох боломж бий юу?',
+          'Байршлын яг хаяг болон СӨХ, ашиглалтын зардлын талаар мэдээлэл өгнө үү.',
+        ];
+
+    return {
+      summary,
+      suggestedReplies,
+      role: isHost ? 'host' : 'buyer',
+      aiPowered: false,
+    };
+  }
+
+  private safeParseJson(text?: string | null): any | null {
+    if (!text) return null;
+    try {
+      const cleaned = text.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+      return JSON.parse(cleaned);
+    } catch {
+      return null;
+    }
+  }
+
+  private async loadImageAsBase64(rawUrl: string): Promise<{ data: string; mimeType: string } | null> {
+    try {
+      if (rawUrl.startsWith('data:')) {
+        const match = rawUrl.match(/^data:([^;]+);base64,(.+)$/);
+        if (match) return { mimeType: match[1], data: match[2] };
+      }
+
+      if (rawUrl.startsWith('/uploads') || rawUrl.startsWith('uploads')) {
+        const rel = rawUrl.replace(/^\/+/, '');
+        const candidates = [
+          path.join(process.cwd(), rel),
+          path.join(process.cwd(), '..', rel),
+        ];
+        for (const p of candidates) {
+          if (fs.existsSync(p)) {
+            const buf = fs.readFileSync(p);
+            const ext = path.extname(p).toLowerCase();
+            const mimeType =
+              ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+            return { data: buf.toString('base64'), mimeType };
+          }
+        }
+      }
+
+      if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
+        const res = await fetch(rawUrl);
+        if (!res.ok) return null;
+        const mimeType = res.headers.get('content-type') || 'image/jpeg';
+        const arr = await res.arrayBuffer();
+        return { data: Buffer.from(arr).toString('base64'), mimeType };
+      }
+    } catch (err: any) {
+      this.logger.warn(`Failed to load image for Vision AI (${rawUrl}): ${err.message}`);
+    }
+    return null;
   }
 }
