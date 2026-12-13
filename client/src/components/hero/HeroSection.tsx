@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useI18n } from '@/i18n';
-import { ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Sparkles, Snowflake } from 'lucide-react';
+import { useThemeStore } from '@/store/useThemeStore';
 
 interface Slide {
   id: number;
@@ -37,6 +38,7 @@ const SLIDES: Slide[] = [
 
 const HeroSection = () => {
   const { t } = useI18n();
+  const { festiveMode } = useThemeStore();
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isAutoPlaying, setIsAutoPlaying] = useState(true);
 
@@ -104,9 +106,17 @@ const HeroSection = () => {
             className="flex flex-col items-center"
           >
             {/* Animated Category Tag Badge */}
-            <div className="inline-flex items-center space-x-2 px-3.5 py-1 sm:px-4 sm:py-1.5 rounded-full bg-plasma/20 border border-plasma/40 backdrop-blur-md text-plasma text-[11px] sm:text-xs font-semibold uppercase tracking-wider mb-3 sm:mb-6 shadow-lg shadow-plasma/10">
-              <Sparkles size={13} className="animate-spin text-aurora" />
-              <span>{currentSlide.badgeKey}</span>
+            <div className="flex flex-wrap items-center justify-center gap-2 mb-3 sm:mb-6">
+              {festiveMode && (
+                <div className="inline-flex items-center space-x-1.5 px-3 py-1 sm:px-3.5 sm:py-1.5 rounded-full bg-emerald-500/20 border border-amber-400/40 backdrop-blur-md text-amber-300 text-[11px] sm:text-xs font-semibold tracking-wide shadow-lg shadow-emerald-500/10">
+                  <Snowflake size={12} className="text-sky-300 animate-spin" style={{ animationDuration: '10s' }} />
+                  <span>Шинэ жилийн мэнд · 2027</span>
+                </div>
+              )}
+              <div className="inline-flex items-center space-x-2 px-3.5 py-1 sm:px-4 sm:py-1.5 rounded-full bg-plasma/20 border border-plasma/40 backdrop-blur-md text-plasma text-[11px] sm:text-xs font-semibold uppercase tracking-wider shadow-lg shadow-plasma/10">
+                <Sparkles size={13} className="animate-spin text-aurora" />
+                <span>{currentSlide.badgeKey}</span>
+              </div>
             </div>
 
             {/* Hero Main Heading */}

@@ -237,8 +237,12 @@ const Footer: React.FC = () => {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-4">
 
           {/* Copyright text */}
-          <div className="flex items-center space-x-2 text-xs text-nebula-text text-center sm:text-left">
+          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs text-nebula-text text-center sm:text-left">
             <span>&copy; {new Date().getFullYear()} Vmax.mn. Бүх эрх хуулиар хамгаалагдсан.</span>
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/10 border border-amber-400/25 text-amber-400 text-[11px] font-semibold">
+              <Sparkles size={11} />
+              <span>2027 оны Шинэ жилийн мэнд хүргэе!</span>
+            </span>
           </div>
 
           {/* System Online Badge */}

@@ -1,6 +1,6 @@
 ﻿import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Zap, X } from "lucide-react";
+import { Sparkles, Snowflake, X } from "lucide-react";
 
 interface TimeLeft {
   days: number;
@@ -9,7 +9,7 @@ interface TimeLeft {
   seconds: number;
 }
 
-const TARGET = new Date("2026-10-01T00:00:00+08:00");
+const TARGET = new Date("2027-01-01T00:00:00+08:00");
 
 function getTimeLeft(): TimeLeft {
   const diff = TARGET.getTime() - Date.now();
@@ -71,12 +71,15 @@ const PromoBanner: React.FC = () => {
           <div className="promo-content">
             <div className="promo-text-group">
               <span className="promo-icon-wrap">
-                <Zap size={14} fill="currentColor" />
+                <Snowflake size={14} className="animate-spin" style={{ animationDuration: "8s" }} />
               </span>
               <span className="promo-label">
-                Онцгой санал:&nbsp;
-                <strong>Хязгааргүй зар</strong>&nbsp;байршуулах эрх —&nbsp;
-                <span className="promo-until">10-р сарын 1 хүртэл үнэгүй!</span>
+                Шинэ жилийн мэнд!&nbsp;
+                <strong>2027 он</strong>&nbsp;гарахад —&nbsp;
+                <span className="promo-until inline-flex items-center gap-1">
+                  <Sparkles size={12} />
+                  Баярын урамшуулал үргэлжилж байна
+                </span>
               </span>
             </div>
 

@@ -4,8 +4,10 @@ type ThemeMode = 'dark' | 'light';
 
 interface ThemeState {
   mode: ThemeMode;
+  festiveMode: boolean;
   toggleTheme: () => void;
   setMode: (mode: ThemeMode) => void;
+  toggleFestiveMode: () => void;
 }
 
 const getInitialMode = (): ThemeMode => {
@@ -27,11 +29,22 @@ const applyThemeClass = (theme: ThemeMode) => {
   }
 };
 
+const getInitialFestiveMode = (): boolean => {
+  try {
+    const saved = localStorage.getItem('vmax_festive');
+    if (saved !== null) return saved === '1';
+  } catch {
+    /* noop */
+  }
+  return true;
+};
+
 const initialMode = getInitialMode();
 applyThemeClass(initialMode);
 
 export const useThemeStore = create<ThemeState>((set) => ({
   mode: initialMode,
+  festiveMode: getInitialFestiveMode(),
   toggleTheme: () => set((state) => {
     const nextMode = state.mode === 'dark' ? 'light' : 'dark';
     localStorage.setItem('vmax_theme', nextMode);
@@ -43,4 +56,13 @@ export const useThemeStore = create<ThemeState>((set) => ({
     applyThemeClass(mode);
     set({ mode });
   },
+  toggleFestiveMode: () => set((state) => {
+    const next = !state.festiveMode;
+    try {
+      localStorage.setItem('vmax_festive', next ? '1' : '0');
+    } catch {
+      /* noop */
+    }
+    return { festiveMode: next };
+  }),
 }));

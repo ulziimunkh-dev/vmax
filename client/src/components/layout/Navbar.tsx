@@ -21,6 +21,7 @@ import {
   Heart,
   MoreHorizontal,
   HelpCircle,
+  Snowflake,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -43,7 +44,7 @@ const Navbar: React.FC = () => {
   const navigate = useNavigate();
   const { user, isAuthenticated, logout } = useAuthStore();
   const { t, lang, setLang } = useI18n();
-  const { mode, toggleTheme } = useThemeStore();
+  const { mode, toggleTheme, festiveMode, toggleFestiveMode } = useThemeStore();
   const { compareListings } = useCompareStore();
   const [unreadChatCount, setUnreadChatCount] = useState(0);
 
@@ -122,8 +123,19 @@ const Navbar: React.FC = () => {
                 <Menu size={20} />
               </button>
 
-              <Link to="/" className="flex items-center space-x-1.5 xl:space-x-2 group flex-shrink-0 mr-1 xl:mr-2">
-                <div className="w-8 h-8 xl:w-9 xl:h-9 rounded-xl bg-gradient-to-tr from-plasma via-nova to-aurora p-0.5 shadow-lg shadow-plasma/30 group-hover:scale-105 transition-transform flex-shrink-0">
+              <Link to="/" className="flex items-center space-x-1.5 xl:space-x-2 group flex-shrink-0 mr-1 xl:mr-2 relative">
+                <div className="relative w-8 h-8 xl:w-9 xl:h-9 rounded-xl bg-gradient-to-tr from-plasma via-nova to-aurora p-0.5 shadow-lg shadow-plasma/30 group-hover:scale-105 transition-transform flex-shrink-0">
+                  {festiveMode && (
+                    <svg
+                      viewBox="0 0 32 24"
+                      className="w-5 h-4 absolute -top-2.5 -left-2 -rotate-12 pointer-events-none drop-shadow-sm z-10"
+                      aria-hidden="true"
+                    >
+                      <path d="M5 19 C8 7, 19 2, 27 8 L22 19 Z" fill="#ef4444" />
+                      <circle cx="28" cy="8.5" r="3" fill="#ffffff" />
+                      <rect x="3" y="17.5" width="21" height="4.5" rx="2.25" fill="#ffffff" />
+                    </svg>
+                  )}
                   <div className="w-full h-full bg-void rounded-[10px] flex items-center justify-center">
                     <Building2 className="w-4 h-4 xl:w-5 xl:h-5 text-plasma group-hover:text-white transition-colors" />
                   </div>
@@ -355,6 +367,22 @@ const Navbar: React.FC = () => {
             <div className="hidden lg:flex items-center space-x-1.5 xl:space-x-2.5 flex-shrink-0">
               {/* Language & Theme Controls Pill */}
               <div className="flex items-center p-0.5 xl:p-1 bg-void/60 border border-white/10 rounded-xl space-x-0.5 xl:space-x-1">
+                {/* Festive Snowfall Toggle */}
+                <button
+                  onClick={toggleFestiveMode}
+                  title={festiveMode ? 'Шинэ жилийн уур амьсгал унтраах' : 'Шинэ жилийн уур амьсгал асаах'}
+                  aria-label="Шинэ жилийн уур амьсгал солих"
+                  className={`p-1.5 rounded-lg transition-all ${
+                    festiveMode
+                      ? 'text-sky-400 bg-sky-400/10 hover:bg-sky-400/20'
+                      : 'text-nebula-text hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  <Snowflake size={15} />
+                </button>
+
+                <div className="w-[1px] h-3.5 bg-white/10" />
+
                 {/* Theme Toggle */}
                 <button
                   onClick={toggleTheme}
@@ -551,6 +579,19 @@ const Navbar: React.FC = () => {
               </Link>
 
               <button
+                onClick={toggleFestiveMode}
+                className={`p-2 rounded-xl border transition-transform active:scale-95 ${
+                  festiveMode
+                    ? 'bg-sky-400/10 border-sky-400/30 text-sky-400'
+                    : 'bg-void/50 border-white/10 text-nebula-text'
+                }`}
+                aria-label="Шинэ жилийн уур амьсгал солих"
+                title={festiveMode ? 'Шинэ жилийн уур амьсгал унтраах' : 'Шинэ жилийн уур амьсгал асаах'}
+              >
+                <Snowflake size={16} />
+              </button>
+
+              <button
                 onClick={toggleTheme}
                 className="p-2 rounded-xl bg-void/50 border border-white/10 text-starlight active:scale-95 transition-transform"
                 aria-label="Загвар солих"
@@ -599,6 +640,31 @@ const Navbar: React.FC = () => {
 
           </div>
         </div>
+
+        {/* Subtle Festive Holiday Lights Strand */}
+        {festiveMode && (
+          <div
+            className="w-full h-0 relative pointer-events-none flex items-center justify-between px-4 sm:px-8 overflow-visible"
+            aria-hidden="true"
+          >
+            {Array.from({ length: 18 }).map((_, idx) => {
+              const colors = ['#f43f5e', '#fbbf24', '#34d399', '#38bdf8', '#a855f7'];
+              const color = colors[idx % colors.length];
+              return (
+                <span
+                  key={idx}
+                  className="newyear-light-dot w-1.5 h-1.5 rounded-full -mb-0.5"
+                  style={{
+                    backgroundColor: color,
+                    boxShadow: `0 0 8px ${color}`,
+                    '--twinkle-dur': `${1.8 + (idx % 4) * 0.45}s`,
+                    '--twinkle-delay': `${(idx % 5) * 0.35}s`,
+                  } as React.CSSProperties}
+                />
+              );
+            })}
+          </div>
+        )}
       </header>
 
       {/* Native Slide-in Mobile Drawer */}

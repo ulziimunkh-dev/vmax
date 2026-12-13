@@ -212,15 +212,15 @@ html.light .star {
   overflow: hidden;
   z-index: 50;
   background: linear-gradient(90deg,
-    #13102a 0%,
-    #1e1548 35%,
-    #2a1260 60%,
-    #1a0c3a 100%);
-  border-bottom: 1px solid rgba(168,85,247,0.3);
+    #0f1f2e 0%,
+    #14332b 35%,
+    #2d1636 70%,
+    #1b1035 100%);
+  border-bottom: 1px solid rgba(251, 191, 36, 0.28);
 }
 html.light .promo-banner-root {
-  background: linear-gradient(90deg, #5b21b6 0%, #7c3aed 40%, #6d28d9 70%, #4c1d95 100%);
-  border-bottom-color: rgba(91,33,182,0.6);
+  background: linear-gradient(90deg, #065f46 0%, #0f766e 38%, #6d28d9 75%, #9f1239 100%);
+  border-bottom-color: rgba(251, 191, 36, 0.4);
 }
 .promo-inner {
   position: relative;
@@ -433,4 +433,81 @@ iframe[src*="accounts.google.com/gsi/button"] {
 .vmax-map-popup a.leaflet-popup-close-button:hover {
   background: rgba(108, 92, 231, 0.9) !important;
 }
+
+/* ─────────────────────────────────────────────────────────── */
+/* New Year Festive Atmosphere (Snowfall & Twinkling Lights)  */
+/* ─────────────────────────────────────────────────────────── */
+.newyear-snow-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.newyear-flake {
+  position: absolute;
+  top: -24px;
+  will-change: transform;
+  animation: newyear-fall var(--snow-duration, 14s) linear var(--snow-delay, 0s) infinite;
+  user-select: none;
+}
+
+.newyear-flake-dot {
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.95) 0%, rgba(186, 230, 253, 0.45) 70%, transparent 100%);
+  box-shadow: 0 0 8px rgba(186, 230, 253, 0.55);
+}
+
+html.light .newyear-flake-dot {
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.6) 0%, rgba(56, 189, 248, 0.45) 70%, transparent 100%);
+  box-shadow: 0 0 6px rgba(99, 102, 241, 0.3);
+}
+
+.newyear-flake-crystal {
+  color: #e0f2fe;
+  text-shadow: 0 0 8px rgba(186, 230, 253, 0.7);
+  line-height: 1;
+}
+
+html.light .newyear-flake-crystal {
+  color: #6366f1;
+  text-shadow: 0 0 6px rgba(99, 102, 241, 0.3);
+}
+
+@keyframes newyear-fall {
+  0% {
+    transform: translate3d(0, -10px, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(var(--snow-drift, 20px), 52vh, 0) rotate(180deg);
+  }
+  100% {
+    transform: translate3d(calc(var(--snow-drift, 20px) * -0.4), 105vh, 0) rotate(360deg);
+  }
+}
+
+@keyframes newyear-twinkle {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+}
+
+.newyear-light-dot {
+  animation: newyear-twinkle var(--twinkle-dur, 2.2s) ease-in-out var(--twinkle-delay, 0s) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .newyear-snow-layer,
+  .newyear-light-dot {
+    animation: none !important;
+    display: none;
+  }
+}
+
 
